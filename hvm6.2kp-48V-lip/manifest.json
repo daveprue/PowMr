@@ -1,13 +1,13 @@
 {
   "name": "Dave Prue's Inverter WiFi Adapter",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "builds": [
     {
       "chipFamily": "ESP32",
       "ota": {
         "md5": "12790de26be4c5a30d818148e2d37238",
         "path": "https://daveprue.github.io/PowMr/hvm6.2kp-48V-lip/inverter-firmware-1.0.2.ota.bin",
-        "summary": "**Changelog**\r\n* Added Battery Typw\r\n* Fixed Wi-Fi stability bugs and improved sensors."
+        "summary": "**Changelog**\r\n* Added Battery Type\r\n* Fixed Wi-Fi stability bugs and improved sensors."
       }
     }
   ]
