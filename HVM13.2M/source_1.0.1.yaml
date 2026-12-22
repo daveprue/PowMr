@@ -190,7 +190,9 @@ sensor:
     accuracy_decimals: 1
     filters:
       - multiply: 0.1
-
+    on_value:
+      - component.update: estimated_ac_input_power
+        
   - platform: modbus_controller
     modbus_controller_id: inverter_modbus
     name: "Grid Input Frequency"
@@ -385,7 +387,8 @@ sensor:
     on_value:
       - component.update: pv1_input_current
       - component.update: total_pv_power
-
+      - component.update: estimated_ac_input_power
+        
   - platform: modbus_controller
     modbus_controller_id: inverter_modbus
     name: "PV2 Input Voltage"
@@ -418,6 +421,7 @@ sensor:
     on_value:
       - component.update: pv2_input_current
       - component.update: total_pv_power
+      - component.update: estimated_ac_input_power
 
   # Calculated sensors (event-driven)
   - platform: template
@@ -1001,7 +1005,9 @@ text_sensor:
       char buf[24];
       snprintf(buf, sizeof(buf), "Unknown (0x%04X)", flags);
       return {buf};
-
+    on_value:
+      - component.update: estimated_ac_input_power
+        
   - platform: modbus_controller
     modbus_controller_id: inverter_modbus
     name: "Charger State"
