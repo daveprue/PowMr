@@ -53,9 +53,6 @@ update:
     id: inverter_firmware_update
     source: "https://daveprue.github.io/PowMr/HVM13.2M/manifest.json"
 
-# ---------------------------------------------------------------------------
-# Logging – relaxed for testing.  Change back to ERROR once stable.
-# ---------------------------------------------------------------------------
 logger:
   level: ERROR
   # level: DEBUG                    # raised so component DEBUG is allowed
@@ -92,8 +89,6 @@ improv_serial:
 wifi:
   ap:
     ssid: "PowMr Inverter"
-  # ssid: 'HomeAssistant'
-  # password: Bra$69zos
 
 captive_portal:
 
@@ -119,13 +114,13 @@ uart:
   rx_pin: ${rx_pin}
   baud_rate: ${baud_rate}
   rx_buffer_size: 512
-  debug:
-    direction: BOTH
-    dummy_receiver: false
-    after:
-      timeout: 50ms
-    sequence:
-      - lambda: UARTDebug::log_string(direction, bytes);
+  # debug:
+  #   direction: BOTH
+  #   dummy_receiver: false
+  #   after:
+  #     timeout: 50ms
+  #   sequence:
+  #     - lambda: UARTDebug::log_string(direction, bytes);
 
 time:
   - platform: sntp
@@ -175,7 +170,6 @@ sensor:
     unit_of_measurement: kWh
     filters:
       - multiply: 0.001
-
 
   - platform: modbus_controller
     modbus_controller_id: inverter_modbus
@@ -279,6 +273,8 @@ sensor:
     accuracy_decimals: 1
     filters:
       - multiply: 0.1
+    on_value:
+      - component.update: ac_output_current
 
   - platform: modbus_controller
     modbus_controller_id: inverter_modbus
@@ -321,7 +317,8 @@ sensor:
     accuracy_decimals: 0
     on_value:
       - component.update: inverter_load
-
+      - component.update: ac_output_current
+        
   - platform: modbus_controller
     modbus_controller_id: inverter_modbus
     name: "AC Output-A Load"
@@ -355,7 +352,6 @@ sensor:
     state_class: measurement
     unit_of_measurement: "°C"
     accuracy_decimals: 1
-
 
   - platform: modbus_controller
     modbus_controller_id: inverter_modbus
@@ -631,6 +627,54 @@ sensor:
       }
       return (out_va / rated_va) * 100.0f;
 
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Rated AC Output Voltage"
+    id: rated_ac_voltage
+    address: 4523
+    register_type: holding
+    value_type: U_WORD_S
+    device_class: voltage
+    unit_of_measurement: "V"
+      
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Rated AC Output Current"
+    id: rated_ac_current
+    address: 4524
+    register_type: holding
+    value_type: U_WORD_S
+    device_class: current
+    unit_of_measurement: "A"
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Rated Battery Voltage"
+    id: rated_battery_voltage
+    address: 4525
+    register_type: holding
+    value_type: U_WORD_S
+    device_class: voltage
+    unit_of_measurement: "V"
+    filters:
+      - multiply: 0.1
+
+  - platform: template
+    name: "AC Output Current"
+    id: ac_output_current
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 1
+    icon: mdi:current-ac
+    update_interval: never
+    lambda: |-
+      float va = id(ac_output_apparent_power).state;
+      float v  = id(ac_output_voltage).state;
+      if (std::isnan(va) || std::isnan(v) || v < 50.0f) {
+        return 0.0f;
+      }
+      return va / v;
         
 # ---------------------------------------------------------------------------
 # Globals for write-hold windows
@@ -1088,7 +1132,6 @@ text_sensor:
       char buf[24];
       snprintf(buf, sizeof(buf), "Unknown (%u)", freq);
       return {buf};
-
 
 # ---------------------------------------------------------------------------
 # Binary sensors
