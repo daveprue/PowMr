@@ -5,7 +5,7 @@
     {
       "chipFamily": "ESP32",
       "ota": {
-        "md5": "ed05ff9a8e2a9f95e03fce80f524828b",
+        "md5": "6c3ee5a64c2220f7417c84f1fa4a3e58",
         "path": "https://daveprue.github.io/PowMr/HVM13.2M/vers_1.0.1.ota.bin",
         "release_url": "release_notes.html",
         "summary": "Fixed Wi-Fi stability bugs and improved sensors."
