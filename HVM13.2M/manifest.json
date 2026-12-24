@@ -1,14 +1,14 @@
 {
   "name": "Dave Prue's Inverter WiFi Adapter",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "builds": [
     {
       "chipFamily": "ESP32",
       "ota": {
-        "md5": "ba6d2b38f7d337b1aa5905a5b1756402",
-        "path": "https://daveprue.github.io/PowMr/HVM13.2M/vers_1.0.1.ota.bin",
+        "md5": "1d10963e9bf3035efe81364ab75eb4d4",
+        "path": "https://daveprue.github.io/PowMr/HVM13.2M/vers_1.0.2.ota.bin",
         "release_url": "release_notes.html",
-        "summary": "Fixed Wi-Fi stability bugs and improved sensors."
+        "summary": "Fixed ghost grid power in SBU mode."
       }
     }
   ]
