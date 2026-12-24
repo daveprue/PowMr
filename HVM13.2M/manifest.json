@@ -5,7 +5,7 @@
     {
       "chipFamily": "ESP32",
       "ota": {
-        "md5": "1d10963e9bf3035efe81364ab75eb4d4",
+        "md5": "6ab1c946a75900f5d33804c250f6859e",
         "path": "https://daveprue.github.io/PowMr/HVM13.2M/vers_1.0.3.ota.bin",
         "release_url": "release_notes.html",
         "summary": "Fixed Output Mode Selct Options."
