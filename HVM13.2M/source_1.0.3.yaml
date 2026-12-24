@@ -1,0 +1,1162 @@
+######################################################################################
+#
+#            ESPHome Project for PowMr Inverter using ModBus/RTU Protocol
+#
+#                        Dave Prue <dave@prue.com>
+#                        Improved version – Dec 2026
+#
+######################################################################################
+
+substitutions:
+  name: "inverter"
+  friendly_name: "PowMr HVM13.2M Inverter"
+  device_description: "Monitor & Control 13.2KW Inverter via ModBus/RTU over RS232 port"
+  expiry: 60s
+  tx_pin: GPIO17
+  rx_pin: GPIO16
+  baud_rate: '2400'
+  version: "1.0.3"
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  comment: ${device_description}
+  min_version: 2024.6.0
+  name_add_mac_suffix: false
+  project:
+    name: "Dave Prue.Inverter WiFi Adapter"
+    version: ${version}
+
+packages:
+  remote_package:
+    url: https://github.com/daveprue/esphome-local.git
+    ref: main
+    files:
+      - packages/WiFi-Diagnostics.yaml
+    refresh: 30s
+
+esp32:
+  board: esp32dev
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_ESP_HTTP_CLIENT_ENABLE_HTTPS: "y"
+      CONFIG_MBEDTLS_HAVE_TIME: "y"
+    advanced:
+      minimum_chip_revision: 3.1
+      sram1_as_iram: true
+
+update:
+  - platform: http_request
+    name: "Firmware Update"
+    id: inverter_firmware_update
+    source: "https://daveprue.github.io/PowMr/HVM13.2M/manifest.json"
+    update_interval: 1h
+    
+logger:
+  level: ERROR
+  # level: DEBUG                    # raised so component DEBUG is allowed
+  # logs:
+  #   api.service: WARN
+  #   component: WARN
+  #   sensor: WARN
+  #   modbus: DEBUG
+  #   modbus_controller: DEBUG
+  #   modbus_controller.sensor: WARN
+  #   modbus_controller.select: WARN
+  #   modbus_controller.switch: WARN
+  #   modbus_controller.number: WARN
+  #   sensor.filter: WARN
+  #   binary_sensor: WARN
+  #   api: WARN
+  #   api.connection: WARN
+  #   wifi: WARN
+  #   uart: INFO
+  #   update: WARN
+    
+api:
+  on_client_connected:
+    - logger.log:
+        format: "Client %s connected to API with IP %s"
+        args: ["client_info.c_str()", "client_address.c_str()"]
+  on_client_disconnected:
+    - logger.log:
+        format: "Client %s disconnected from API with IP %s"
+        args: ["client_info.c_str()", "client_address.c_str()"]
+
+improv_serial:
+
+wifi:
+  ap:
+    ssid: "PowMr Inverter"
+
+captive_portal:
+
+http_request:
+  useragent: esphome/device
+  timeout: 10s
+
+ota:
+  - platform: esphome
+  - platform: http_request
+
+improv_ble:
+  authorizer: none
+
+web_server:
+
+# ---------------------------------------------------------------------------
+# UART – larger RX buffer + cleaner debug
+# ---------------------------------------------------------------------------
+uart:
+  id: uart_0
+  tx_pin: ${tx_pin}
+  rx_pin: ${rx_pin}
+  baud_rate: ${baud_rate}
+  rx_buffer_size: 512
+  # debug:
+  #   direction: BOTH
+  #   dummy_receiver: false
+  #   after:
+  #     timeout: 50ms
+  #   sequence:
+  #     - lambda: UARTDebug::log_string(direction, bytes);
+
+time:
+  - platform: sntp
+
+status_led:
+  pin:
+    number: GPIO02
+    ignore_strapping_warning: true
+    inverted: true
+
+# ---------------------------------------------------------------------------
+# Modbus
+# ---------------------------------------------------------------------------
+modbus:
+  id: modbus_inverter
+  uart_id: uart_0
+  turnaround_time: 50ms
+
+modbus_controller:
+  - id: inverter_modbus
+    address: 0x05
+    modbus_id: modbus_inverter
+    setup_priority: -10
+    update_interval: 5s
+    
+# ---------------------------------------------------------------------------
+# Sensors
+# ---------------------------------------------------------------------------
+sensor:
+
+  - platform: total_daily_energy
+    id: "pv_energy_today"
+    name: "PV Energy Today"
+    restore: true
+    icon: mdi:counter
+    power_id: total_pv_power
+    unit_of_measurement: kWh
+    filters:
+      - multiply: 0.001
+
+  - platform: total_daily_energy
+    id: "grid_energy_today"
+    name: "Grid Energy Today"
+    restore: true
+    icon: mdi:transmission-tower-import
+    power_id: estimated_ac_input_power
+    unit_of_measurement: kWh
+    filters:
+      - multiply: 0.001
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Grid Input Voltage"
+    id: grid_input_voltage
+    address: 4502
+    register_type: holding
+    value_type: U_WORD_S
+    device_class: voltage
+    state_class: measurement
+    unit_of_measurement: "V"
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+    on_value:
+      - component.update: estimated_ac_input_power
+        
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Grid Input Frequency"
+    id: grid_input_frequency
+    address: 4503
+    register_type: holding
+    value_type: U_WORD_S
+    device_class: frequency
+    state_class: measurement
+    unit_of_measurement: "Hz"
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Battery Voltage"
+    id: battery_voltage
+    address: 4506
+    register_type: holding
+    value_type: U_WORD_S
+    device_class: voltage
+    state_class: measurement
+    unit_of_measurement: "V"
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+    on_value:
+      - component.update: battery_charge_power
+      - component.update: battery_discharge_power
+      - component.update: estimated_ac_input_power
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Battery State of Charge"
+    id: battery_soc
+    address: 4507
+    register_type: holding
+    value_type: U_WORD_S
+    device_class: battery
+    state_class: measurement
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Battery Charge Current"
+    id: battery_charge_current
+    address: 4508
+    register_type: holding
+    value_type: U_WORD_S
+    device_class: current
+    state_class: measurement
+    unit_of_measurement: "A"
+    accuracy_decimals: 1
+    on_value:
+      - component.update: battery_charge_power
+      - component.update: estimated_ac_input_power
+        
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Battery Discharge Current"
+    id: battery_discharge_current
+    address: 4509
+    register_type: holding
+    value_type: U_WORD_S
+    device_class: current
+    state_class: measurement
+    unit_of_measurement: "A"
+    accuracy_decimals: 1
+    on_value:
+      - component.update: battery_discharge_power
+        
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "AC Output Voltage"
+    id: ac_output_voltage
+    address: 4510
+    register_type: holding
+    value_type: U_WORD_S
+    device_class: voltage
+    state_class: measurement
+    unit_of_measurement: "V"
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+    on_value:
+      - component.update: ac_output_current
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "AC Output Frequency"
+    id: ac_output_frequency
+    address: 4511
+    register_type: holding
+    value_type: U_WORD_S
+    device_class: frequency
+    state_class: measurement
+    unit_of_measurement: "Hz"
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "AC Output Active Power"
+    id: ac_output_active_power
+    address: 4512
+    register_type: holding
+    value_type: U_WORD_S
+    device_class: power
+    state_class: measurement
+    unit_of_measurement: "W"
+    accuracy_decimals: 0
+    on_value:
+      - component.update: estimated_ac_input_power
+        
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "AC Output Apparent Power"
+    id: ac_output_apparent_power
+    address: 4513
+    register_type: holding
+    value_type: U_WORD_S
+    device_class: apparent_power
+    state_class: measurement
+    unit_of_measurement: "VA"
+    accuracy_decimals: 0
+    on_value:
+      - component.update: inverter_load
+      - component.update: ac_output_current
+        
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "AC Output-A Load"
+    id: ac_output_a_load
+    address: 4514
+    register_type: holding
+    value_type: U_WORD_S
+    unit_of_measurement: "%"
+    icon: mdi:gauge
+    accuracy_decimals: 0
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "AC Output-B Load"
+    id: ac_output_b_load
+    address: 4515
+    register_type: holding
+    value_type: U_WORD_S
+    unit_of_measurement: "%"
+    icon: mdi:gauge
+    accuracy_decimals: 0
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Inverter Temperature"
+    id: inverter_temperature
+    address: 4557
+    register_type: holding
+    value_type: U_WORD_S
+    device_class: temperature
+    state_class: measurement
+    unit_of_measurement: "°C"
+    accuracy_decimals: 1
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "PV1 Input Voltage"
+    id: pv1_input_voltage
+    address: 4504
+    register_type: holding
+    value_type: U_WORD_S
+    device_class: voltage
+    state_class: measurement
+    unit_of_measurement: "V"
+    accuracy_decimals: 0
+    filters:
+      - multiply: 0.1
+    on_value:
+      - component.update: pv1_input_current
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "PV1 Input Power"
+    id: pv1_input_power
+    address: 4505
+    register_type: holding
+    value_type: U_WORD_S
+    device_class: power
+    state_class: measurement
+    unit_of_measurement: "W"
+    accuracy_decimals: 0
+    on_value:
+      - component.update: pv1_input_current
+      - component.update: total_pv_power
+      - component.update: estimated_ac_input_power
+        
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "PV2 Input Voltage"
+    id: pv2_input_voltage
+    address: 4563
+    register_type: holding
+    value_type: U_WORD_S
+    device_class: voltage
+    state_class: measurement
+    unit_of_measurement: "V"
+    accuracy_decimals: 0
+    filters:
+      - multiply: 0.1
+    on_value:
+      - component.update: pv2_input_current
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "PV2 Input Power"
+    id: pv2_input_power
+    address: 4564
+    register_type: holding
+    value_type: U_WORD_S
+    device_class: power
+    state_class: measurement
+    unit_of_measurement: "W"
+    accuracy_decimals: 0
+    filters:
+      - lambda: "return (x < 5.0f) ? 0.0f : x;"
+    on_value:
+      - component.update: pv2_input_current
+      - component.update: total_pv_power
+      - component.update: estimated_ac_input_power
+
+  # Calculated sensors (event-driven)
+  - platform: template
+    name: "PV1 Input Current"
+    id: pv1_input_current
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+    lambda: |-
+      float v = id(pv1_input_voltage).state;
+      float p = id(pv1_input_power).state;
+      if (std::isnan(v) || std::isnan(p) || v < 1.0f) {
+        return 0.0f;
+      }
+      return p / v;
+
+  - platform: template
+    name: "PV2 Input Current"
+    id: pv2_input_current
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+    lambda: |-
+      float v = id(pv2_input_voltage).state;
+      float p = id(pv2_input_power).state;
+      if (std::isnan(v) || std::isnan(p) || v < 1.0f) {
+        return 0.0f;
+      }
+      return p / v;
+
+  - platform: template
+    name: "Total PV Power"
+    id: total_pv_power
+    unit_of_measurement: "W"
+    device_class: power
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    lambda: |-
+      float p1 = std::isnan(id(pv1_input_power).state) ? 0.0f : id(pv1_input_power).state;
+      float p2 = std::isnan(id(pv2_input_power).state) ? 0.0f : id(pv2_input_power).state;
+      return p1 + p2;
+
+  - platform: template
+    name: "Grid Input Power"
+    id: estimated_ac_input_power
+    unit_of_measurement: "W"
+    device_class: power
+    state_class: measurement
+    accuracy_decimals: 0
+    icon: mdi:transmission-tower-import
+    update_interval: never
+    on_value:
+      - component.update: estimated_ac_input_current
+    lambda: |-
+      float grid_v = id(grid_input_voltage).state;
+      if (std::isnan(grid_v) || grid_v < 50.0f) {
+        return 0.0f;
+      }
+
+      float load_w = std::isnan(id(ac_output_active_power).state) ? 0.0f : id(ac_output_active_power).state;
+      float bat_v  = std::isnan(id(battery_voltage).state) ? 0.0f : id(battery_voltage).state;
+      float bat_a  = std::isnan(id(battery_charge_current).state) ? 0.0f : id(battery_charge_current).state;
+      float pv_w   = std::isnan(id(total_pv_power).state) ? 0.0f : id(total_pv_power).state;
+
+      bool is_grid_mode = (id(operating_mode).state == "Line / Grid Mode");
+      std::string chg_state = id(charger_state).state;
+      bool is_ac_charging = (chg_state == "AC Charging" || chg_state == "PV + AC Charging");
+
+      // 1. Power passed straight through from grid to AC loads
+      float grid_load_w = is_grid_mode ? load_w : 0.0f;
+
+      // 2. Only calculate grid charging if the AC charger is actually active
+      float grid_charge_w = 0.0f;
+      if (is_ac_charging) {
+        float bat_charge_w = bat_v * bat_a;
+        float pv_leftover_w = is_grid_mode ? pv_w : std::max(0.0f, pv_w - load_w);
+        grid_charge_w = std::max(0.0f, bat_charge_w - pv_leftover_w) * 1.10f;
+      }
+
+      // 3. Add ~25W standby/tare draw when grid relay is active
+      float tare_w = is_grid_mode ? 25.0f : 0.0f;
+
+      return grid_load_w + grid_charge_w + tare_w;
+
+  - platform: template
+    name: "Grid Input Current"
+    id: estimated_ac_input_current
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 1
+    icon: mdi:current-ac
+    update_interval: never
+    lambda: |-
+      float grid_v = id(grid_input_voltage).state;
+      float grid_w = id(estimated_ac_input_power).state;
+      if (std::isnan(grid_v) || std::isnan(grid_w) || grid_v < 50.0f) {
+        return 0.0f;
+      }
+      return grid_w / grid_v;
+
+      
+  # ----- Medium priority diagnostic sensors -----
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Main CPU Version"
+    id: main_cpu_version
+    address: 4518
+    register_type: holding
+    value_type: U_WORD_S
+    entity_category: diagnostic
+    icon: mdi:chip
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Rated Power"
+    id: inverter_rated_power
+    address: 4522
+    register_type: holding
+    value_type: U_WORD_S
+    device_class: power
+    unit_of_measurement: "W"
+    accuracy_decimals: 0
+    icon: mdi:flash-outline
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Rated Apparent Power"
+    id: inverter_rated_apparent_power
+    address: 4521
+    register_type: holding
+    value_type: U_WORD_S
+    device_class: apparent_power
+    unit_of_measurement: "VA"
+    accuracy_decimals: 0
+    icon: mdi:flash-outline
+    on_value:
+      - component.update: inverter_load
+        
+  - platform: template
+    name: "Battery Charge Power"
+    id: battery_charge_power
+    unit_of_measurement: "W"
+    device_class: power
+    state_class: measurement
+    accuracy_decimals: 0
+    icon: mdi:battery-charging
+    update_interval: never
+    lambda: |-
+      float v = id(battery_voltage).state;
+      float a = id(battery_charge_current).state;
+      if (std::isnan(v) || std::isnan(a) || v < 10.0f) {
+        return 0.0f;
+      }
+      return v * a;
+
+  - platform: template
+    name: "Battery Discharge Power"
+    id: battery_discharge_power
+    unit_of_measurement: "W"
+    device_class: power
+    state_class: measurement
+    accuracy_decimals: 0
+    icon: mdi:battery-arrow-down
+    update_interval: never
+    lambda: |-
+      float v = id(battery_voltage).state;
+      float a = id(battery_discharge_current).state;
+      if (std::isnan(v) || std::isnan(a) || v < 10.0f) {
+        return 0.0f;
+      }
+      return v * a;
+
+  - platform: total_daily_energy
+    id: "battery_charge_energy_today"
+    name: "Battery Charge Energy Today"
+    restore: true
+    icon: mdi:battery-plus
+    power_id: battery_charge_power
+    unit_of_measurement: kWh
+    filters:
+      - multiply: 0.001
+
+  - platform: total_daily_energy
+    id: "battery_discharge_energy_today"
+    name: "Battery Discharge Energy Today"
+    restore: true
+    icon: mdi:battery-minus
+    power_id: battery_discharge_power
+    unit_of_measurement: kWh
+    filters:
+      - multiply: 0.001
+
+  - platform: template
+    name: "Inverter Load"
+    id: inverter_load
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 0
+    icon: mdi:gauge
+    update_interval: never
+    lambda: |-
+      float out_va   = id(ac_output_apparent_power).state;
+      float rated_va = id(inverter_rated_apparent_power).state;
+      if (std::isnan(out_va) || std::isnan(rated_va) || rated_va < 1.0f) {
+        return 0.0f;
+      }
+      return (out_va / rated_va) * 100.0f;
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Rated AC Output Voltage"
+    id: rated_ac_voltage
+    address: 4523
+    register_type: holding
+    value_type: U_WORD_S
+    device_class: voltage
+    unit_of_measurement: "V"
+      
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Rated AC Output Current"
+    id: rated_ac_current
+    address: 4524
+    register_type: holding
+    value_type: U_WORD_S
+    device_class: current
+    unit_of_measurement: "A"
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Rated Battery Voltage"
+    id: rated_battery_voltage
+    address: 4525
+    register_type: holding
+    value_type: U_WORD_S
+    device_class: voltage
+    unit_of_measurement: "V"
+    filters:
+      - multiply: 0.1
+
+  - platform: template
+    name: "AC Output Current"
+    id: ac_output_current
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 1
+    icon: mdi:current-ac
+    update_interval: never
+    lambda: |-
+      float va = id(ac_output_apparent_power).state;
+      float v  = id(ac_output_voltage).state;
+      if (std::isnan(va) || std::isnan(v) || v < 50.0f) {
+        return 0.0f;
+      }
+      return va / v;
+        
+# ---------------------------------------------------------------------------
+# Globals for write-hold windows
+# ---------------------------------------------------------------------------
+globals:
+  - id: output_prio_last_write
+    type: uint32_t
+    initial_value: '0'
+  - id: charger_prio_last_write
+    type: uint32_t
+    initial_value: '0'
+  - id: ac_range_last_write
+    type: uint32_t
+    initial_value: '0'
+
+# ---------------------------------------------------------------------------
+# Selects (with 6 s hold + forced re-read)
+# ---------------------------------------------------------------------------
+select:
+  # Internal Modbus select for Output Source Priority (4537 read / 5018 write)
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    id: output_priority_modbus
+    address: 4537
+    value_type: U_WORD_S
+    internal: true
+    optionsmap:
+      "Utility-Solar-Battery (USB)": 0
+      "Solar-Utility-Battery (SUB)": 1
+      "Solar-Battery-Utility (SBU)": 2
+    write_lambda: |-
+      item->write_single_register(5018, value);
+      return {};
+    on_value:
+      - if:
+          condition:
+            lambda: 'return (millis() - id(output_prio_last_write)) > 6000;'
+          then:
+            - select.set:
+                id: output_priority_ui
+                option: !lambda 'return x;'
+
+  - platform: template
+    id: output_priority_ui
+    name: " Output Source Priority"
+    optimistic: true
+    options:
+      - "Utility-Solar-Battery (USB)"
+      - "Solar-Utility-Battery (SUB)"
+      - "Solar-Battery-Utility (SBU)"
+    set_action:
+      - lambda: 'id(output_prio_last_write) = millis();'
+      - select.set:
+          id: output_priority_modbus
+          option: !lambda 'return x;'
+      - delay: 800ms
+      - component.update: inverter_modbus   # force faster UI update
+
+  # Internal Modbus select for Charger Source Priority (4536 read / 5017 write)
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    id: charger_priority_modbus
+    address: 4536
+    value_type: U_WORD_S
+    internal: true
+    optionsmap:
+      "Utility First": 0
+      "Solar First": 1
+      "Solar + Utility": 2
+      "Solar Only": 3
+    write_lambda: |-
+      item->write_single_register(5017, value);
+      return {};
+    on_value:
+      - if:
+          condition:
+            lambda: 'return (millis() - id(charger_prio_last_write)) > 6000;'
+          then:
+            - select.set:
+                id: charger_priority_ui
+                option: !lambda 'return x;'
+
+  - platform: template
+    id: charger_priority_ui
+    name: " Charger Source Priority"
+    optimistic: true
+    options:
+      - "Utility First"
+      - "Solar First"
+      - "Solar + Utility"
+      - "Solar Only"
+    set_action:
+      - lambda: 'id(charger_prio_last_write) = millis();'
+      - select.set:
+          id: charger_priority_modbus
+          option: !lambda 'return x;'
+      - delay: 800ms
+      - component.update: inverter_modbus
+
+  # Internal Modbus select (4538 read / 5019 write)
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    id: ac_input_range_modbus
+    address: 4538
+    value_type: U_WORD_S
+    internal: true
+    optionsmap:
+      "Appliance (90-280V)": 0
+      "UPS (170-280V)": 1
+    write_lambda: |-
+      item->write_single_register(5019, value);
+      return {};
+    on_value:
+      - if:
+          condition:
+            lambda: 'return (millis() - id(ac_range_last_write)) > 6000;'
+          then:
+            - select.set:
+                id: ac_input_range_ui
+                option: !lambda 'return x;'
+
+  - platform: template
+    id: ac_input_range_ui
+    name: " AC Input Voltage Range"
+    optimistic: true
+    options:
+      - "Appliance (90-280V)"
+      - "UPS (170-280V)"
+    set_action:
+      - lambda: 'id(ac_range_last_write) = millis();'
+      - select.set:
+          id: ac_input_range_modbus
+          option: !lambda 'return x;'
+      - delay: 800ms
+      - component.update: inverter_modbus
+
+# ---------------------------------------------------------------------------
+# Numbers (config)
+# ---------------------------------------------------------------------------
+number:
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Back-to-Utility Voltage"
+    id: back_to_utility_voltage
+    address: 4544
+    value_type: U_WORD_S
+    unit_of_measurement: "V"
+    device_class: voltage
+    min_value: 44.0
+    max_value: 52.0
+    step: 0.5
+    mode: box
+    entity_category: config
+    lambda: "return x * 0.1f;"
+    write_lambda: |-
+      uint16_t raw = (uint16_t)roundf(x * 10.0f);
+      item->write_single_register(5025, raw);
+      return {};
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Back-to-Battery Voltage"
+    id: back_to_battery_voltage
+    address: 4545
+    value_type: U_WORD_S
+    unit_of_measurement: "V"
+    device_class: voltage
+    min_value: 48.0
+    max_value: 58.0
+    step: 0.5
+    mode: box
+    entity_category: config
+    lambda: "return x * 0.1f;"
+    write_lambda: |-
+      uint16_t raw = (uint16_t)roundf(x * 10.0f);
+      item->write_single_register(5026, raw);
+      return {};
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Low DC Cut-off Voltage"
+    id: low_dc_cutoff_voltage
+    address: 4548
+    value_type: U_WORD_S
+    unit_of_measurement: "V"
+    device_class: voltage
+    min_value: 40.0
+    max_value: 48.0
+    step: 0.1
+    mode: box
+    entity_category: config
+    lambda: "return x * 0.1f;"
+    write_lambda: |-
+      uint16_t raw = (uint16_t)roundf(x * 10.0f);
+      item->write_single_register(5029, raw);
+      return {};
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Max Total Charge Current"
+    id: max_total_charge_current
+    address: 4541
+    value_type: U_WORD_S
+    unit_of_measurement: "A"
+    min_value: 10
+    max_value: 160
+    step: 10
+    mode: box
+    entity_category: config
+    write_lambda: |-
+      item->write_single_register(5022, (uint16_t)x);
+      return {};
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Max Utility Charge Current"
+    id: max_utility_charge_current
+    address: 4543
+    value_type: U_WORD_S
+    unit_of_measurement: "A"
+    min_value: 10
+    max_value: 120
+    step: 10
+    mode: box
+    entity_category: config
+    write_lambda: |-
+      item->write_single_register(5024, (uint16_t)x);
+      return {};
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Bulk Charge Voltage"
+    id: bulk_charge_voltage
+    address: 4546
+    value_type: U_WORD_S
+    unit_of_measurement: "V"
+    device_class: voltage
+    min_value: 48.0
+    max_value: 60.0
+    step: 0.1
+    mode: box
+    entity_category: config
+    lambda: "return x * 0.1f;"
+    write_lambda: |-
+      uint16_t raw = (uint16_t)roundf(x * 10.0f);
+      item->write_single_register(5027, raw);
+      return {};
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Float Charge Voltage"
+    id: float_charge_voltage
+    address: 4547
+    value_type: U_WORD_S
+    unit_of_measurement: "V"
+    device_class: voltage
+    min_value: 48.0
+    max_value: 60.0
+    step: 0.1
+    mode: box
+    entity_category: config
+    lambda: "return x * 0.1f;"
+    write_lambda: |-
+      uint16_t raw = (uint16_t)roundf(x * 10.0f);
+      item->write_single_register(5028, raw);
+      return {};
+
+# ---------------------------------------------------------------------------
+# Switches
+# ---------------------------------------------------------------------------
+switch:
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Beep on Primary Source Fail"
+    id: beep_primary_source_fail
+    address: 4535
+    register_type: holding
+    bitmask: 0x2000
+    write_lambda: |-
+      item->write_single_register(5007, x ? 1 : 0);
+      return {};
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Inverter Buzzer"
+    id: inverter_buzzer
+    address: 4535
+    register_type: holding
+    bitmask: 0x0100
+    write_lambda: |-
+      item->write_single_register(5002, x ? 1 : 0);
+      return {};
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Overload Bypass"
+    id: overload_bypass
+    address: 4535
+    register_type: holding
+    bitmask: 0x8000
+    write_lambda: |-
+      item->write_single_register(5009, x ? 1 : 0);
+      return {};
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "LCD Backlight"
+    id: lcd_backlight
+    address: 4535
+    register_type: holding
+    bitmask: 0x0400
+    write_lambda: |-
+      item->write_single_register(5004, x ? 1 : 0);
+      return {};
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Overload Auto-Restart"
+    id: overload_auto_restart
+    address: 4535
+    register_type: holding
+    bitmask: 0x0800
+    write_lambda: |-
+      item->write_single_register(5005, x ? 1 : 0);
+      return {};
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Over-Temperature Auto-Restart"
+    id: overtemp_auto_restart
+    address: 4535
+    register_type: holding
+    bitmask: 0x1000
+    write_lambda: |-
+      item->write_single_register(5006, x ? 1 : 0);
+      return {};
+
+# ---------------------------------------------------------------------------
+# Text sensors
+# ---------------------------------------------------------------------------
+text_sensor:
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Fault Code"
+    id: fault_code
+    address: 4530
+    register_type: holding
+    response_size: 2
+    raw_encode: HEXBYTES
+    lambda: |-
+      uint16_t raw = modbus::helpers::word_from_hex_str(x, 0);
+      uint16_t code = __builtin_bswap16(raw);
+      if (code == 0) return {"None"};
+      if (code == 1) return {"No Battery"};
+      char buf[24];
+      snprintf(buf, sizeof(buf), "Error %u", code);
+      return {buf};
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Operating Mode"
+    id: operating_mode
+    address: 4553
+    register_type: holding
+    response_size: 2
+    raw_encode: HEXBYTES
+    lambda: |-
+      uint16_t flags = modbus::helpers::word_from_hex_str(x, 0);
+      if (flags & 0x0001) return {"Line / Grid Mode"};
+      if (flags & 0x1000) return {"Battery / Inverter Mode"};
+      if (flags & 0x4000) return {"Standby"};
+      char buf[24];
+      snprintf(buf, sizeof(buf), "Unknown (0x%04X)", flags);
+      return {buf};
+    on_value:
+      - component.update: estimated_ac_input_power
+        
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Charger State"
+    id: charger_state
+    address: 4555
+    register_type: holding
+    response_size: 2
+    raw_encode: HEXBYTES
+    on_value:
+      - component.update: estimated_ac_input_power
+    lambda: |-
+      uint16_t raw = modbus::helpers::word_from_hex_str(x, 0);
+      uint16_t state = __builtin_bswap16(raw);
+      switch (state) {
+        case 0:  return {"Off"};
+        case 1:  return {"Idle / Standby"};
+        case 2:  return {"AC Charging"};
+        case 3:  return {"AC Float / CV"};
+        case 10: return {"PV Standby"};
+        case 11: return {"PV Charging"};
+        case 12: return {"PV + AC Charging"};
+        case 13: return {"PV Float / CV"};
+        default: {
+          char buf[24];
+          snprintf(buf, sizeof(buf), "Unknown (%u)", state);
+          return {buf};
+        }
+      }
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Source Routing State"
+    id: source_routing_state
+    address: 4554
+    register_type: holding
+    response_size: 2
+    raw_encode: HEXBYTES
+    lambda: |-
+      uint16_t raw = modbus::helpers::word_from_hex_str(x, 0);
+      uint16_t flags = __builtin_bswap16(raw);
+      if (flags & 0x0001) return {"Battery / Inverter"};
+      if (flags == 0x0000 || (flags & 0x8100)) return {"Utility / Grid"};
+      char buf[24];
+      snprintf(buf, sizeof(buf), "Unknown (0x%04X)", flags);
+      return {buf};
+
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Battery Type"
+    id: battery_type
+    address: 4539
+    register_type: holding
+    response_size: 2
+    raw_encode: HEXBYTES
+    icon: mdi:battery
+    lambda: |-
+      uint16_t raw = modbus::helpers::word_from_hex_str(x, 0);
+      uint16_t type = __builtin_bswap16(raw);
+      switch (type) {
+        case 0: return {"AGM"};
+        case 1: return {"Flooded"};
+        case 2: return {"User-Defined"};
+        case 3: return {"Lithium (LiFePO4)"};
+        case 4: return {"Lithium (BMS / User)"};
+        default: {
+          char buf[24];
+          snprintf(buf, sizeof(buf), "Lithium / Mode %u", type);
+          return {buf};
+        }
+      }
+      
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Target Output Frequency"
+    id: target_output_frequency
+    address: 4540
+    register_type: holding
+    response_size: 2
+    raw_encode: HEXBYTES
+    icon: mdi:sine-wave
+    lambda: |-
+      uint16_t raw = modbus::helpers::word_from_hex_str(x, 0);
+      uint16_t freq = __builtin_bswap16(raw);
+      if (freq == 0) return {"50 Hz"};
+      if (freq == 1) return {"60 Hz"};
+      char buf[24];
+      snprintf(buf, sizeof(buf), "Unknown (%u)", freq);
+      return {buf};
+
+# ---------------------------------------------------------------------------
+# Binary sensors
+# ---------------------------------------------------------------------------
+binary_sensor:
+  - platform: modbus_controller
+    modbus_controller_id: inverter_modbus
+    name: "Overload Warning"
+    id: overload_warning
+    address: 4516
+    register_type: holding
+    bitmask: 0x0100
+    device_class: problem
+    

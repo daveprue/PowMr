@@ -1,14 +1,14 @@
 {
   "name": "Dave Prue's Inverter WiFi Adapter",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "builds": [
     {
       "chipFamily": "ESP32",
       "ota": {
         "md5": "1d10963e9bf3035efe81364ab75eb4d4",
-        "path": "https://daveprue.github.io/PowMr/HVM13.2M/vers_1.0.2.ota.bin",
+        "path": "https://daveprue.github.io/PowMr/HVM13.2M/vers_1.0.3.ota.bin",
         "release_url": "release_notes.html",
-        "summary": "Fixed ghost grid power in SBU mode."
+        "summary": "Fixed Output Mode Selct Options."
       }
     }
   ]
